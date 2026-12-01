@@ -13,6 +13,7 @@ import { checkBackend, getBackendUrl, setBackendUrl, type BackendState } from '@
 import { load, save } from '@/lib/storage';
 import type { Mode } from '@/lib/types';
 import type { AgentRun } from '@/hooks/useBuildAgent';
+import { useWorkflowRunner } from '@/hooks/useWorkflowRunner';
 
 const MotionStudio = lazy(() => import('@/components/motion/MotionStudio'));
 const CinemaStudio = lazy(() => import('@/components/cinema/CinemaStudio'));
@@ -85,6 +86,7 @@ export default function App() {
   const [page, setPage] = useState<{ html: string; title: string; n: number }>();
   const [savedModel, setSavedModel] = useState(() => load('hina.model', ''));
   const model = chooseModel(provider, savedModel);
+  const runner = useWorkflowRunner(model, provider.state === 'connected');
   const setModel = useCallback((id: string) => {
     save('hina.model', id);
     setSavedModel(id);
@@ -290,7 +292,7 @@ export default function App() {
               ) : mode === 'cinema' ? (
                 <CinemaStudio provider={provider} model={model} incoming={brief} />
               ) : (
-                <CanvasBoard onOpen={(m) => setMode(m)} />
+                <CanvasBoard runner={runner} onHandoff={(target, text) => (target === 'motion' ? openMotion(text.slice(0, 80)) : openCinema(text))} />
               )}
             </Suspense>
           )}

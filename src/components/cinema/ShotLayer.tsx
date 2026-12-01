@@ -55,13 +55,15 @@ function ShotLayer({ shot, aspect, progress = 0, guides = false, titleK }: Props
 
   return (
     <div className="relative overflow-hidden bg-black" style={{ aspectRatio: `${aspectRatio(aspect)}`, containerType: 'inline-size' }}>
-      <div className="absolute inset-0" style={{ filter, transform }}>
-        {plate ? (
-          <div className="absolute inset-0" style={{ background: plate.background, backgroundSize: plate.size ?? 'cover', transform: kenBurns(shot.move, progress) }} />
-        ) : (
+      {plate ? (
+        <div className="absolute inset-0" style={{ transform: [transform, kenBurns(shot.move, progress)].filter(Boolean).join(' '), willChange: 'transform' }}>
+          <div className="absolute inset-0" style={{ background: plate.background, backgroundSize: plate.size ?? 'cover', filter }} />
+        </div>
+      ) : (
+        <div className="absolute inset-0" style={{ filter, transform }}>
           <FrameGuide shot={shot} aspect={aspect} progress={progress} guides={guides} />
-        )}
-      </div>
+        </div>
+      )}
       {look.tint && <div className="pointer-events-none absolute inset-0" style={look.tint} />}
       {eff.overlays.map((o, i) => (
         <div key={i} className="pointer-events-none absolute inset-0" style={o} />

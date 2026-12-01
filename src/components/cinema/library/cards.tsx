@@ -32,10 +32,10 @@ export function useLoop(active: boolean, period = 1.3, idle = 0.5) {
 export function TransitionStage({ frame, a, b, className = '' }: { frame: Frame; a: ReactNode; b: ReactNode; className?: string }) {
   return (
     <div className={`absolute inset-0 overflow-hidden ${className}`}>
-      <div className="absolute inset-0" style={{ ...frame.a, zIndex: frame.aOnTop ? 2 : 1 }}>
+      <div className="absolute inset-0" style={{ willChange: 'transform, opacity', ...frame.a, zIndex: frame.aOnTop ? 2 : 1 }}>
         {a}
       </div>
-      <div className="absolute inset-0" style={{ ...frame.b, zIndex: frame.aOnTop ? 1 : 2 }}>
+      <div className="absolute inset-0" style={{ willChange: 'transform, opacity', ...frame.b, zIndex: frame.aOnTop ? 1 : 2 }}>
         {b}
       </div>
       {frame.over && <div className="pointer-events-none absolute inset-0" style={{ ...frame.over, zIndex: 3 }} />}

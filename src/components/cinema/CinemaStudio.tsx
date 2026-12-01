@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Clapperboard, Copy, Download, FileJson, Library, Loader2, Play, Plus, Redo2, Sparkles, Trash2, Undo2, X } from 'lucide-react';
 import Animatic from '@/components/cinema/Animatic';
 import ResourceLibrary, { type LibraryTab } from '@/components/cinema/library/ResourceLibrary';
@@ -339,8 +340,8 @@ export default function CinemaStudio({ provider, model, incoming }: { provider: 
         </div>
       )}
 
-      {libTab && <ResourceLibrary initialTab={libTab} shot={sel} shotIndex={selIndex} shotCount={p.shots.length} lib={lib} onPick={pickResource} onClose={closeLibrary} />}
-      {playFrom != null && p.shots.length > 0 && <Animatic project={p} start={playFrom} onClose={() => setPlayFrom(null)} />}
+      {libTab && createPortal(<ResourceLibrary initialTab={libTab} shot={sel} shotIndex={selIndex} shotCount={p.shots.length} lib={lib} onPick={pickResource} onClose={closeLibrary} />, document.body)}
+      {playFrom != null && p.shots.length > 0 && createPortal(<Animatic project={p} start={playFrom} onClose={() => setPlayFrom(null)} />, document.body)}
     </div>
   );
 }

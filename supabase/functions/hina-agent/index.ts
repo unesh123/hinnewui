@@ -332,7 +332,7 @@ async function complete(model: CatalogModel | { id: string }, system: string, us
 }
 
 // Streams keep-alive progress so long code generations never hit the platform's idle timeout.
-function streamJsonTask(req: Request, model: CatalogModel | { id: string }, system: string, user: string, want: number, depth: Depth, tooLong: string) {
+function streamJsonTask(req: Request, model: CatalogModel | { id: string }, system: string, user: string, want: number, depth: Depth, tooLong: string, parse = true) {
   const enc = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
@@ -357,7 +357,7 @@ function streamJsonTask(req: Request, model: CatalogModel | { id: string }, syst
         if (finish === "length") send({ type: "error", message: tooLong });
         else {
           try {
-            send({ type: "result", result: extractJson(text), model: model.id, lite: "lite" in model ? model.lite : false });
+            send({ type: "result", result: parse ? extractJson(text) : text, model: model.id, lite: "lite" in model ? model.lite : false });
           } catch {
             send({ type: "error", message: "The model returned unreadable output. Try again or pick a stronger model." });
           }
@@ -479,6 +479,15 @@ Deno.serve(async (req: Request) => {
       const user = `GOAL:\n${goal}\n\nSTEP ${step} of at most ${maxSteps}.\n\nPLAN:\n${plan || "(none yet: write one)"}\n\nPREVIOUS STEPS:\n${log || "(none)"}\n\nCONSOLE AFTER LAST RUN:\n${consoleOut || "(no errors or warnings)"}\n\nCURRENT FILES:\n\n${listFiles(body?.files) || "(empty project)"}`;
       const model = await resolveModel(body?.model);
       return streamJsonTask(req, model, AGENT_SYSTEM, user, 32000, "fast", "This step was too large to finish. HINA will retry with a smaller step.");
+    }
+
+    if (body?.task === "workflow") {
+      const prompt = String(body?.prompt ?? "").slice(0, 8000);
+      if (!prompt.trim()) return json({ error: "bad_request", message: "The AI step has no prompt." }, 400);
+      const input = String(body?.input ?? "").slice(0, 24000);
+      const system = "You are one step inside an automated HINA workflow. Do exactly what the instruction asks with the given input. Reply with only the result: no preamble, no follow-up questions.";
+      const model = await resolveModel(body?.model);
+      return streamJsonTask(req, model, system, `INSTRUCTION:\n${prompt}\n\nINPUT:\n${input || "(none)"}`, 8000, "fast", "The result was too long for one step. Ask for a shorter output.", false);
     }
 
     if (body?.task === "storyboard") {

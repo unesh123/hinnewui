@@ -108,6 +108,9 @@ const rand = (n: number) => {
   return x - Math.floor(x);
 };
 const GRAIN = `url("data:image/svg+xml;utf8,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 1.2 0'/></filter><rect width='100%' height='100%' filter='url(#n)'/></svg>")}")`;
+const DUST = `url("data:image/svg+xml;utf8,${encodeURIComponent(
+  `<svg xmlns='http://www.w3.org/2000/svg' width='480' height='480'><g fill='white' fill-opacity='.55'>${Array.from({ length: 7 }, (_, i) => `<circle cx='${(rand(i + 1) * 480).toFixed(0)}' cy='${(rand(i + 31) * 480).toFixed(0)}' r='${(0.3 + rand(i + 61) * 0.7).toFixed(2)}'/>`).join('')}</g><path d='M${(rand(90) * 480).toFixed(0)} ${(rand(91) * 480).toFixed(0)} q6 -4 11 2' stroke='white' stroke-opacity='.4' stroke-width='.5' fill='none'/></svg>`,
+)}")`;
 
 export interface EffectRender {
   /** Applied to the picture element (transform/filter). */
@@ -123,7 +126,7 @@ export function renderEffects(stack: EffectInstance[] | undefined, t: number): E
     const k = e.amount;
     switch (e.id) {
       case 'grain':
-        r.overlays.push({ backgroundImage: GRAIN, backgroundPosition: `${rand(f) * 160}px ${rand(f + 7) * 160}px`, opacity: 0.18 + k * 0.32, mixBlendMode: 'overlay' });
+        r.overlays.push({ inset: '-160px', backgroundImage: GRAIN, transform: `translate3d(${Math.round(rand(f) * 160)}px, ${Math.round(rand(f + 7) * 160)}px, 0)`, opacity: 0.18 + k * 0.32, mixBlendMode: 'overlay', willChange: 'transform' });
         break;
       case 'vignette':
         r.overlays.push({ background: `radial-gradient(ellipse at center, transparent ${62 - k * 30}%, rgba(0,0,0,${0.45 + k * 0.45}) 100%)` });
@@ -143,31 +146,31 @@ export function renderEffects(stack: EffectInstance[] | undefined, t: number): E
         r.overlays.push({ background: `repeating-linear-gradient(0deg, rgba(0,0,0,${0.2 + k * 0.35}) 0 1px, transparent 1px 3px)`, mixBlendMode: 'multiply' });
         break;
       case 'leaks': {
-        const x = 20 + Math.sin(t * 0.7) * 30;
-        const y = 30 + Math.cos(t * 0.5) * 25;
-        r.overlays.push({ background: `radial-gradient(ellipse at ${x}% ${y}%, rgba(255,140,60,${0.55 * k}), transparent 55%), radial-gradient(ellipse at ${100 - x}% ${100 - y}%, rgba(255,60,120,${0.35 * k}), transparent 50%)`, mixBlendMode: 'screen' });
+        const x = Math.sin(t * 0.7) * 15;
+        const y = Math.cos(t * 0.5) * 12;
+        r.overlays.push({ inset: '-50%', background: `radial-gradient(ellipse 35% 35% at 35% 40%, rgba(255,140,60,${0.55 * k}), transparent), radial-gradient(ellipse 30% 30% at 65% 60%, rgba(255,60,120,${0.35 * k}), transparent)`, transform: `translate3d(${x}%, ${y}%, 0)`, mixBlendMode: 'screen', willChange: 'transform' });
         break;
       }
       case 'flare': {
-        const y = 45 + Math.sin(t * 0.6) * 6;
-        r.overlays.push({ background: `radial-gradient(ellipse 70% 2.2% at 50% ${y}%, rgba(120,190,255,${0.9 * k}), transparent), radial-gradient(ellipse 18% 9% at 50% ${y}%, rgba(170,215,255,${0.5 * k}), transparent)`, mixBlendMode: 'screen' });
+        r.overlays.push({ background: `radial-gradient(ellipse 70% 2.2% at 50% 45%, rgba(120,190,255,${0.9 * k}), transparent), radial-gradient(ellipse 18% 9% at 50% 45%, rgba(170,215,255,${0.5 * k}), transparent)`, transform: `translate3d(0, ${Math.sin(t * 0.6) * 6}%, 0)`, mixBlendMode: 'screen', willChange: 'transform' });
         break;
       }
       case 'bloom':
         r.frame.filter.push(`brightness(${1 + k * 0.12}) contrast(${1 - k * 0.06})`);
         r.overlays.push({ background: `radial-gradient(ellipse at 40% 35%, rgba(255,240,220,${0.35 * k}), transparent 60%)`, mixBlendMode: 'screen', filter: 'blur(6px)' });
         break;
-      case 'flicker':
-        r.frame.filter.push(`brightness(${1 + (rand(f) - 0.5) * 0.25 * k})`);
+      case 'flicker': {
+        const d = (rand(f) - 0.5) * 0.25 * k;
+        r.overlays.push({ background: d > 0 ? '#fff' : '#000', opacity: Math.abs(d), mixBlendMode: d > 0 ? 'soft-light' : 'normal', willChange: 'opacity' });
         break;
+      }
       case 'gatewave':
         r.frame.transform.push(`translate(${Math.sin(t * 2.1) * 0.25 * k}%, ${Math.sin(t * 1.3 + 1) * 0.4 * k}%)`);
         break;
       case 'dust': {
         const g = Math.floor(t * 12);
-        const specks = Array.from({ length: 6 }, (_, i) => `radial-gradient(circle at ${rand(g * 5 + i) * 100}% ${rand(g * 3 + i * 2) * 100}%, rgba(255,255,255,${0.5 * k}) 0, rgba(255,255,255,0) ${0.25 + rand(i + g) * 0.4}%)`);
-        const line = rand(g) < 0.5 ? `linear-gradient(90deg, transparent ${rand(g + 9) * 100}%, rgba(255,255,255,${0.35 * k}) ${rand(g + 9) * 100}%, transparent ${rand(g + 9) * 100 + 0.15}%)` : '';
-        r.overlays.push({ background: [...specks, line].filter(Boolean).join(',') });
+        r.overlays.push({ inset: '-110cqw', backgroundImage: DUST, backgroundSize: '110cqw 110cqw', opacity: 0.5 + k * 0.5, transform: `translate3d(${(rand(g * 5) * 110).toFixed(1)}cqw, ${(rand(g * 3 + 1) * 110).toFixed(1)}cqw, 0)`, willChange: 'transform' });
+        r.overlays.push({ left: 0, width: '1.5px', right: 'auto', background: `rgba(255,255,255,${0.35 * k})`, opacity: rand(g) < 0.5 ? 1 : 0, transform: `translate3d(${rand(g + 9) * 100}cqw, 0, 0)`, willChange: 'transform, opacity' });
         break;
       }
       case 'tiltshift':

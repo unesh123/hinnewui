@@ -92,9 +92,13 @@ export default function Animatic({ project, start, onClose }: { project: CinemaP
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-4 sm:px-10">
         <div className="relative" style={{ width: `min(100%, 1200px, calc((100vh - 190px) * ${aspectRatio(project.aspect)}))` }}>
           <div className="relative overflow-hidden">
-            <ShotLayer shot={shot} aspect={project.aspect} progress={p} />
-            {tid && tp >= 0 && next && (
-              <TransitionStage className="bg-black" frame={transitionFrame(tid, tp)} a={<ShotLayer shot={shot} aspect={project.aspect} progress={p} />} b={<ShotLayer shot={next} aspect={project.aspect} progress={0} />} />
+            {tid && tp >= 0 && next ? (
+              <>
+                <div style={{ aspectRatio: `${aspectRatio(project.aspect)}` }} />
+                <TransitionStage className="bg-black" frame={transitionFrame(tid, tp)} a={<ShotLayer shot={shot} aspect={project.aspect} progress={p} />} b={<ShotLayer shot={next} aspect={project.aspect} progress={0} />} />
+              </>
+            ) : (
+              <ShotLayer shot={shot} aspect={project.aspect} progress={p} />
             )}
             {endFade > 0 && <div className="absolute inset-0 z-[5] bg-black" style={{ opacity: endFade }} />}
             {notes && (

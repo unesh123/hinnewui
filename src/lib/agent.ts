@@ -199,6 +199,12 @@ async function streamTask(payload: Record<string, unknown>, fallbackModel: strin
 export const agentStep = (input: AgentStepInput, onProgress?: (p: TaskProgress) => void, signal?: AbortSignal) =>
   streamTask({ task: 'build_agent', ...input }, input.model, onProgress, signal);
 
+export async function workflowAi(prompt: string, input: string, model: string, signal?: AbortSignal): Promise<string> {
+  const { result } = await streamTask({ task: 'workflow', prompt, input, model }, model, undefined, signal);
+  if (typeof result !== 'string') throw new Error('The AI step returned an unexpected result.');
+  return result;
+}
+
 export async function editBuild(instruction: string, files: { path: string; content: string }[], model: string): Promise<unknown> {
   return (await streamTask({ task: 'build', instruction, files, model }, model)).result;
 }
