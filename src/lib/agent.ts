@@ -68,6 +68,7 @@ export function chooseModel(p: ProviderStatus, saved: string): string {
 
 interface Handlers {
   onDelta: (text: string) => void;
+  onThink?: (text: string) => void;
   onEvent: (e: RunEvent) => void;
   onModel?: (id: string, lite: boolean) => void;
 }
@@ -114,6 +115,9 @@ export async function streamAgent(
       }
       case 'delta':
         if (typeof e.text === 'string') h.onDelta(e.text);
+        break;
+      case 'think':
+        if (typeof e.text === 'string') h.onThink?.(e.text);
         break;
       case 'stage':
         h.onEvent({ kind: 'stage', stage: e.stage as RunEvent['stage'], detail: e.detail as string | undefined, at });

@@ -33,6 +33,9 @@ export interface Run {
   status: RunStatus;
   events: RunEvent[];
   chunks: number;
+  thinking?: string;
+  thinkStart?: number;
+  thinkEnd?: number;
 }
 
 export interface Message {

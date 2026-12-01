@@ -53,12 +53,28 @@ export function useConversations() {
       let sawError = false;
       let sawPartial = false;
 
+      let thinkBuf = '';
       const flush = () => {
         frame.current = null;
         const text = pending.current;
-        if (!text) return;
+        const thought = thinkBuf;
+        if (!text && !thought) return;
         pending.current = '';
-        patchMessage(convId, assistantId, (m) => ({ ...m, content: m.content + text, run: m.run && { ...m.run, chunks: m.run.chunks + 1 } }));
+        thinkBuf = '';
+        const now = Date.now();
+        patchMessage(convId, assistantId, (m) => {
+          if (!m.run) return { ...m, content: m.content + text };
+          const r = { ...m.run, chunks: m.run.chunks + (text ? 1 : 0) };
+          if (thought) {
+            r.thinking = (r.thinking ?? '') + thought;
+            r.thinkStart ??= now;
+          }
+          if (text && r.thinkStart && !r.thinkEnd) r.thinkEnd = now;
+          return { ...m, content: m.content + text, run: r };
+        });
+      };
+      const schedule = () => {
+        if (frame.current == null) frame.current = requestAnimationFrame(flush);
       };
       const pushEvent = (e: RunEvent) => patchMessage(convId, assistantId, (m) => ({ ...m, run: m.run && { ...m.run, events: [...m.run.events, e] } }));
 
@@ -66,7 +82,11 @@ export function useConversations() {
         await streamAgent(history, { model, depth, signal: ctrl.signal }, {
           onDelta: (t) => {
             pending.current += t;
-            if (frame.current == null) frame.current = requestAnimationFrame(flush);
+            schedule();
+          },
+          onThink: (t) => {
+            thinkBuf += t;
+            schedule();
           },
           onEvent: (e) => {
             if (e.kind === 'stage' && e.stage === 'completed') sawCompleted = true;

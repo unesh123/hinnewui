@@ -44,7 +44,8 @@ Write in clear, precise prose. Use Markdown: headings, lists, tables and fenced 
 When asked to build a web page or UI, return one complete self-contained \`\`\`html block (inline CSS and JS).
 ${WEB_CRAFT}
 To show a chart, emit a fenced block with language "chart" containing JSON: {"type":"bar"|"line","title":string,"labels":string[],"series":[{"name":string,"values":number[]}]}.
-Never claim you executed tools, rendered media or contacted services you did not.`;
+Never claim you executed tools, rendered media or contacted services you did not.
+Begin every reply with a short <think>...</think> block: two to four plain sentences, in first person, on how you will approach the request. Then write the answer outside the block.`;
 
 const STORYBOARD_SYSTEM = `You are a film director and cinematographer drafting a shot list. Reply with JSON only, no prose, no code fences:
 {"title":string,"logline":string(one sentence),"aspect":"2.39:1"|"16:9"|"1.85:1"|"9:16"|"1:1","look":string(grade, texture, references),
@@ -543,22 +544,73 @@ Deno.serve(async (req: Request) => {
           let finish = "";
           let reasoning = false;
           let writing = false;
+          const think = (t: string) => {
+            if (!t) return;
+            if (!reasoning) {
+              reasoning = true;
+              stage("planning", "Thinking it through");
+            }
+            send({ type: "think", text: t });
+          };
+          const answer = (t: string) => {
+            if (!t) return;
+            if (!writing) {
+              writing = true;
+              t = t.replace(/^\s+/, "");
+              if (!t) {
+                writing = false;
+                return;
+              }
+              stage("executing", "Writing the answer");
+            }
+            send({ type: "delta", text: t });
+          };
+          let buf = "";
+          let mode: "start" | "think" | "answer" = "start";
+          const feed = (chunk: string, end = false) => {
+            buf += chunk;
+            for (;;) {
+              if (mode === "start") {
+                const t = buf.trimStart();
+                if (t.startsWith("<think>")) {
+                  buf = t.slice(7);
+                  mode = "think";
+                  continue;
+                }
+                if (!end && "<think>".startsWith(t)) return;
+                mode = "answer";
+                continue;
+              }
+              if (mode === "think") {
+                const i = buf.indexOf("</think>");
+                if (i >= 0) {
+                  think(buf.slice(0, i));
+                  buf = buf.slice(i + 8);
+                  mode = "answer";
+                  continue;
+                }
+                const keep = end ? 0 : 8;
+                if (buf.length > keep) {
+                  think(buf.slice(0, buf.length - keep));
+                  buf = buf.slice(buf.length - keep);
+                }
+                return;
+              }
+              answer(buf);
+              buf = "";
+              return;
+            }
+          };
           for await (const j of sse(upstream)) {
             const delta = j?.choices?.[0]?.delta ?? {};
-            if (!reasoning && (delta.reasoning_content || delta.reasoning)) {
-              reasoning = true;
-              stage("planning", "Model is reasoning");
-            }
-            if (typeof delta.content === "string" && delta.content) {
-              if (!writing) {
-                writing = true;
-                stage("executing", "Streaming response");
-              }
-              send({ type: "delta", text: delta.content });
-            }
+            const r = delta.reasoning_content ?? delta.reasoning;
+            if (typeof r === "string" && r) think(r);
+            if (typeof delta.content === "string" && delta.content) feed(delta.content);
+
             if (j?.choices?.[0]?.finish_reason) finish = j.choices[0].finish_reason;
             if (j?.usage) send({ type: "usage", input: j.usage.prompt_tokens ?? 0, output: j.usage.completion_tokens ?? 0 });
           }
+          feed("", true);
           if (finish === "length") send({ type: "partial", reason: "Response reached the length limit for this depth. Try Deep for longer answers." });
           stage("completed");
         } catch (err) {

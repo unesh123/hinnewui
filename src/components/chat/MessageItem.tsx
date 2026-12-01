@@ -1,8 +1,8 @@
 import { memo, useState } from 'react';
-import { AlertTriangle, Check, Copy, GitBranch, Pencil, RotateCcw, Sparkles, Wand2 } from 'lucide-react';
+import { AlertTriangle, Activity, Check, Copy, GitBranch, Pencil, RotateCcw, Wand2 } from 'lucide-react';
 import Markdown from '@/components/chat/Markdown';
 import { AttachmentPreview } from '@/components/chat/attachments';
-import { RunPipeline } from '@/components/chat/RunPipeline';
+import { AgentTrace } from '@/components/chat/AgentTrace';
 import type { Message } from '@/lib/types';
 
 const MOTION_INTENT = /\b(animate|animation|kinetic|motion|title sequence|typography|lyric video|intro text)\b/i;
@@ -55,7 +55,7 @@ function MessageItem({ message: m, prev, streaming, onRetry, onBranch, onEdit, o
             </div>
           </div>
         ) : (
-          m.content && <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-raised px-4 py-2.5 text-[15px] leading-[1.6]">{m.content}</div>
+          m.content && <div className="max-w-[85%] whitespace-pre-wrap rounded-[22px] bg-raised px-5 py-3 text-[15px] font-medium leading-[1.55] text-ink shadow-[0_1px_0_rgb(var(--line)/0.06)_inset]">{m.content}</div>
         )}
         {!editing && (
           <div className="flex gap-0.5 opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 focus-within:opacity-100">
@@ -76,17 +76,10 @@ function MessageItem({ message: m, prev, streaming, onRetry, onBranch, onEdit, o
   const showMotion = !running && prev?.role === 'user' && MOTION_INTENT.test(prev.content);
 
   return (
-    <div className="group flex animate-rise gap-4">
-      <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-ink text-bg">
-        <Sparkles size={12} />
-      </div>
-      <div className="min-w-0 flex-1">
-        {m.run && (
-          <button onClick={onInspect} className="mb-2 block text-left transition-opacity duration-[120ms] hover:opacity-80" title="Open execution inspector">
-            <RunPipeline run={m.run} />
-          </button>
-        )}
-        {m.content ? <Markdown text={m.content} /> : running ? <div className="h-5 w-24 animate-pulse rounded bg-line/[0.06]" /> : null}
+    <div className="group animate-rise">
+      <div className="min-w-0">
+        {m.run && <AgentTrace message={m} prev={prev} />}
+        {m.content ? <Markdown text={m.content} /> : null}
         {running && m.content && <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulseDot bg-accent" />}
         {errorText && m.run?.status === 'error' && (
           <div className="mt-3 rounded-lg border border-err/30 bg-err/[0.06] px-3 py-2 text-sm text-err">{errorText}</div>
@@ -120,6 +113,9 @@ function MessageItem({ message: m, prev, streaming, onRetry, onBranch, onEdit, o
             </button>
             <button className="btn-ghost !p-1.5" onClick={onBranch} aria-label="Branch from here" title="Branch from here">
               <GitBranch size={13} />
+            </button>
+            <button className="btn-ghost !p-1.5" onClick={onInspect} aria-label="Run details" title="Run details">
+              <Activity size={13} />
             </button>
             </div>
             {m.run?.model && (
