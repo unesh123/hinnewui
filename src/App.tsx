@@ -12,6 +12,7 @@ import { fetchProviderStatus, chooseModel, type ProviderStatus } from '@/lib/age
 import { checkBackend, getBackendUrl, setBackendUrl, type BackendState } from '@/lib/backend';
 import { load, save } from '@/lib/storage';
 import type { Mode } from '@/lib/types';
+import type { AgentRun } from '@/hooks/useBuildAgent';
 
 const MotionStudio = lazy(() => import('@/components/motion/MotionStudio'));
 const CinemaStudio = lazy(() => import('@/components/cinema/CinemaStudio'));
@@ -92,6 +93,11 @@ export default function App() {
   const [backendUrl, setBackend] = useState(getBackendUrl);
   const [backendState, setBackendState] = useState<BackendState>(() => (getBackendUrl() ? 'checking' : 'off'));
   const [backendOpen, setBackendOpen] = useState(false);
+  const [buildMounted, setBuildMounted] = useState(mode === 'build');
+  const [agentRun, setAgentRun] = useState<AgentRun | null>(null);
+  useEffect(() => {
+    if (mode === 'build') setBuildMounted(true);
+  }, [mode]);
 
   useEffect(() => {
     fetchProviderStatus().then(setProvider);
@@ -252,6 +258,12 @@ export default function App() {
           </span>
           <div className="ml-auto flex items-center gap-2">
             <BackendPill state={backendState} onClick={() => setBackendOpen(true)} />
+            {agentRun?.status === 'running' && mode !== 'build' && (
+              <button onClick={() => setMode('build')} className="hidden animate-fade items-center gap-1.5 rounded-full border border-accent/30 bg-accent/[0.08] px-2.5 py-1 font-mono text-[10.5px] text-accent transition-colors duration-[120ms] hover:bg-accent/15 sm:inline-flex" title="The Build agent is working in the background">
+                <span className="h-1.5 w-1.5 animate-pulseDot rounded-full bg-accent" />
+                Agent · step {Math.max(1, agentRun.current)}/{agentRun.maxSteps}
+              </button>
+            )}
             <StatusPill p={provider} fallback={!!backendUrl} />
             <button onClick={() => setPalette(true)} className="hairline hidden items-center gap-2 rounded-md border px-2.5 py-1 text-xs text-faint transition-colors duration-[120ms] hover:text-ink md:inline-flex">
               Search or run
@@ -260,6 +272,7 @@ export default function App() {
           </div>
         </header>
 
+        {mode !== 'build' && (
         <div key={mode} className="min-h-0 flex-1 animate-fade">
           <ErrorBoundary label={mode === 'chat' ? 'Chat' : MODE_LABEL[mode]} storagePrefix={MODE_STORAGE[mode]}>
           {mode === 'chat' ? (
@@ -276,8 +289,6 @@ export default function App() {
                 <MotionStudio provider={provider} model={model} incoming={incoming} backendUrl={backendState === 'online' ? backendUrl : ''} onConnectBackend={() => setBackendOpen(true)} />
               ) : mode === 'cinema' ? (
                 <CinemaStudio provider={provider} model={model} incoming={brief} />
-              ) : mode === 'build' ? (
-                <BuildStudio provider={provider} model={model} incoming={page} />
               ) : (
                 <CanvasBoard onOpen={(m) => setMode(m)} />
               )}
@@ -285,6 +296,22 @@ export default function App() {
           )}
           </ErrorBoundary>
         </div>
+        )}
+        {buildMounted && (
+          <div className={mode === 'build' ? 'min-h-0 flex-1 animate-fade' : 'hidden'}>
+            <ErrorBoundary label={MODE_LABEL.build} storagePrefix={MODE_STORAGE.build}>
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center gap-2 text-sm text-faint">
+                    <Loader2 size={14} className="animate-spin" /> Loading workspace
+                  </div>
+                }
+              >
+                <BuildStudio provider={provider} model={model} incoming={page} visible={mode === 'build'} onAgentChange={setAgentRun} />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
+        )}
       </main>
 
       {palette && <CommandPalette commands={commands} onClose={() => setPalette(false)} />}

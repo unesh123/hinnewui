@@ -158,14 +158,47 @@ export async function draftStoryboard(brief: string, model: string): Promise<unk
   return j.storyboard;
 }
 
-export async function editBuild(instruction: string, files: { path: string; content: string }[], model: string): Promise<unknown> {
-  const res = await fetch(URL_BASE, { method: 'POST', headers, body: JSON.stringify({ task: 'build', instruction, files, model }) });
-  let j: { result?: unknown; message?: string } = {};
-  try {
-    j = await res.json();
-  } catch {
-    /* non-JSON body */
+export interface AgentStepInput {
+  goal: string;
+  files: { path: string; content: string }[];
+  plan: { title: string; done: boolean }[];
+  log: string[];
+  console: string[];
+  step: number;
+  maxSteps: number;
+  model: string;
+}
+
+export type TaskProgress = { phase: 'thinking' | 'writing'; chars: number };
+
+async function streamTask(payload: Record<string, unknown>, fallbackModel: string, onProgress?: (p: TaskProgress) => void, signal?: AbortSignal) {
+  const res = await fetch(URL_BASE, { method: 'POST', headers, body: JSON.stringify(payload), signal });
+  if (!res.ok || !res.body) {
+    let msg = '';
+    try {
+      msg = ((await res.json()) as { message?: string }).message ?? '';
+    } catch {
+      /* non-JSON body */
+    }
+    throw new Error(msg || `Request failed (${res.status})`);
   }
-  if (!res.ok || !j.result) throw new Error(j.message ?? `Request failed (${res.status})`);
-  return j.result;
+  let result: unknown;
+  let model = fallbackModel;
+  let failure = '';
+  await readSse(res.body, (e) => {
+    if (e.type === 'progress') onProgress?.({ phase: e.phase === 'writing' ? 'writing' : 'thinking', chars: Number(e.chars) || 0 });
+    else if (e.type === 'model' && typeof e.id === 'string') model = e.id;
+    else if (e.type === 'result') result = e.result;
+    else if (e.type === 'error') failure = String(e.message ?? 'The request failed.');
+  });
+  if (failure) throw new Error(failure);
+  if (result == null) throw new Error('The AI connection closed before the result arrived.');
+  return { result, model };
+}
+
+export const agentStep = (input: AgentStepInput, onProgress?: (p: TaskProgress) => void, signal?: AbortSignal) =>
+  streamTask({ task: 'build_agent', ...input }, input.model, onProgress, signal);
+
+export async function editBuild(instruction: string, files: { path: string; content: string }[], model: string): Promise<unknown> {
+  return (await streamTask({ task: 'build', instruction, files, model }, model)).result;
 }

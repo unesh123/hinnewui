@@ -5,7 +5,26 @@ const corsHeaders = {
 };
 
 const API = "https://api.xkiro.com/v1";
-const KEY = Deno.env.get("XKIRO_API_KEY") ?? "";
+let KEY = Deno.env.get("XKIRO_API_KEY") ?? "";
+
+// Falls back to the server-only hina_secrets table (service role only, never exposed to the browser).
+async function loadKey(): Promise<string> {
+  if (KEY) return KEY;
+  const url = Deno.env.get("SUPABASE_URL");
+  const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !service) return "";
+  try {
+    const r = await fetch(`${url}/rest/v1/hina_secrets?name=eq.XKIRO_API_KEY&select=value`, {
+      headers: { apikey: service, Authorization: `Bearer ${service}` },
+    });
+    if (!r.ok) return "";
+    const rows = await r.json();
+    KEY = Array.isArray(rows) && typeof rows[0]?.value === "string" ? rows[0].value : "";
+  } catch {
+    KEY = "";
+  }
+  return KEY;
+}
 const PLAN_TIERS = /^(pro|ultra|power|max|team|business|enterprise)/i;
 const LITE = /(:free\b|\b(flash|mini|lite|tiny|nano|small|haiku|luna)\b)/i;
 const THIRD_PARTY_BLOCKED = /^anthropic\//;
@@ -40,6 +59,26 @@ ${WEB_CRAFT}
 Reply with JSON only, no prose, no code fences: {"summary":string(one or two sentences describing what you changed),"files":[{"path":string,"content":string}]}
 Return the COMPLETE new content of every file you change or create, and only those files. Paths are flat file names ending in .html, .css or .js.
 Never pretend to call servers that do not exist.`;
+
+const AGENT_SYSTEM = `You are HINA Build Agent, an autonomous principal engineer working in a loop on a small static web project (HTML, CSS, vanilla JavaScript, no build step; entry file index.html links local files by relative path).
+Each turn you receive: the goal, the current files, your plan so far, the log of previous steps, and the REAL console output captured from running the project in a browser after your last change.
+Every turn: (1) if the console shows errors, fixing them takes priority; (2) otherwise complete the next unfinished plan item; (3) keep the plan honest and update it.
+${WEB_CRAFT}
+Reply with JSON only, no prose, no code fences:
+{"thought":string(one or two sentences of reasoning for this step),"plan":[{"title":string(<=70),"done":boolean}](3-10 items covering the whole goal),"summary":string(what this step changed),"files":[{"path":string,"content":string}],"done":boolean}
+Return the COMPLETE content of every file you change or create in this step, and only those. Make meaningful progress each step, but keep a single step under ~25k characters of code. Set done=true only when every plan item is finished and the last run had no errors; then files may be empty.`;
+
+function listFiles(raw: unknown, budget = 80000): string {
+  const files: { path: string; content: string }[] = Array.isArray(raw) ? raw.slice(0, 16) : [];
+  return files
+    .filter((f) => typeof f?.path === "string" && typeof f?.content === "string")
+    .map((f) => {
+      const c = f.content.slice(0, Math.max(0, budget));
+      budget -= c.length;
+      return `--- ${f.path.slice(0, 60)} ---\n${c}`;
+    })
+    .join("\n\n");
+}
 
 interface CatalogModel {
   id: string;
@@ -272,22 +311,67 @@ async function* sse(body: ReadableStream<Uint8Array>) {
   }
 }
 
-async function complete(model: CatalogModel | { id: string }, system: string, user: string, want: number, depth: Depth = "balanced") {
+async function complete(model: CatalogModel | { id: string }, system: string, user: string, want: number, depth: Depth = "balanced", onDelta?: (chars: number, reasoning: boolean) => void, signal?: AbortSignal) {
   const effort = effortFor(model, depth);
   const body = await openStream({
     model: model.id,
     max_tokens: maxTokens(model, want),
     ...(effort ? { reasoning_effort: effort } : {}),
     messages: [{ role: "system", content: system }, { role: "user", content: user }],
-  });
+  }, signal);
   let text = "";
   let finish = "";
   for await (const j of sse(body)) {
-    const d = j?.choices?.[0]?.delta?.content;
+    const delta = j?.choices?.[0]?.delta ?? {};
+    const d = delta.content;
     if (typeof d === "string") text += d;
+    onDelta?.(text.length, !d && !!(delta.reasoning_content || delta.reasoning));
     if (j?.choices?.[0]?.finish_reason) finish = j.choices[0].finish_reason;
   }
   return { text, finish };
+}
+
+// Streams keep-alive progress so long code generations never hit the platform's idle timeout.
+function streamJsonTask(req: Request, model: CatalogModel | { id: string }, system: string, user: string, want: number, depth: Depth, tooLong: string) {
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      let closed = false;
+      const send = (e: unknown) => {
+        if (!closed) controller.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`));
+      };
+      let last = 0;
+      let chars = 0;
+      let phase = "thinking";
+      const beat = setInterval(() => send({ type: "progress", phase, chars }), 8000);
+      send({ type: "model", id: model.id, lite: "lite" in model ? model.lite : LITE.test(model.id) });
+      try {
+        const { text, finish } = await complete(model, system, user, want, depth, (n, reasoning) => {
+          chars = n;
+          phase = reasoning && n === 0 ? "thinking" : "writing";
+          if (Date.now() - last > 1200) {
+            last = Date.now();
+            send({ type: "progress", phase, chars });
+          }
+        }, req.signal);
+        if (finish === "length") send({ type: "error", message: tooLong });
+        else {
+          try {
+            send({ type: "result", result: extractJson(text), model: model.id, lite: "lite" in model ? model.lite : false });
+          } catch {
+            send({ type: "error", message: "The model returned unreadable output. Try again or pick a stronger model." });
+          }
+        }
+      } catch (err) {
+        send({ type: "error", message: err instanceof Error ? err.message : "Unknown error" });
+      } finally {
+        clearInterval(beat);
+        closed = true;
+        controller.close();
+      }
+    },
+  });
+  return new Response(stream, { headers: { ...corsHeaders, "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
 }
 
 function extractJson(text: string): unknown {
@@ -348,7 +432,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
 
   try {
-    if (!KEY) {
+    if (!(await loadKey())) {
       if (req.method === "GET") return json({ provider: "xKiro", configured: false, verified: false, models: [], error: "Add your xKiro key as the XKIRO_API_KEY secret." });
       return json({ error: "not_configured", message: "HINA's AI isn't connected yet: add your xKiro key as the XKIRO_API_KEY secret." }, 503);
     }
@@ -378,24 +462,23 @@ Deno.serve(async (req: Request) => {
     if (body?.task === "build") {
       const instruction = String(body?.instruction ?? "").slice(0, 4000);
       if (!instruction.trim()) return json({ error: "bad_request", message: "Describe the change first." }, 400);
-      const files: { path: string; content: string }[] = Array.isArray(body?.files) ? body.files.slice(0, 16) : [];
-      let budget = 80000;
-      const listing = files
-        .filter((f) => typeof f?.path === "string" && typeof f?.content === "string")
-        .map((f) => {
-          const c = f.content.slice(0, Math.max(0, budget));
-          budget -= c.length;
-          return `--- ${f.path.slice(0, 60)} ---\n${c}`;
-        })
-        .join("\n\n");
+      const listing = listFiles(body?.files);
       const model = await resolveModel(body?.model);
-      const { text, finish } = await complete(model, BUILD_SYSTEM, `Current project files:\n\n${listing || "(empty project)"}\n\nRequested change: ${instruction}`, 32000);
-      if (finish === "length") return json({ error: "too_long", message: "The change was too large to finish in one go. Try a smaller request." }, 502);
-      try {
-        return json({ result: extractJson(text), model: model.id, lite: "lite" in model ? model.lite : false });
-      } catch {
-        return json({ error: "bad_output", message: "The model returned unreadable code. Try again or pick a stronger model." }, 502);
-      }
+      return streamJsonTask(req, model, BUILD_SYSTEM, `Current project files:\n\n${listing || "(empty project)"}\n\nRequested change: ${instruction}`, 32000, "balanced", "The change was too large to finish in one go. Try a smaller request.");
+    }
+
+    if (body?.task === "build_agent") {
+      const goal = String(body?.goal ?? "").slice(0, 6000);
+      if (!goal.trim()) return json({ error: "bad_request", message: "Describe the goal first." }, 400);
+      const str = (v: unknown, n: number) => String(v ?? "").slice(0, n);
+      const plan = Array.isArray(body?.plan) ? body.plan.slice(0, 12).map((p: { title?: unknown; done?: unknown }) => `- [${p?.done ? "x" : " "}] ${str(p?.title, 80)}`).join("\n") : "";
+      const log = Array.isArray(body?.log) ? body.log.slice(-12).map((s: unknown, i: number) => `${i + 1}. ${str(s, 300)}`).join("\n") : "";
+      const consoleOut = Array.isArray(body?.console) ? body.console.slice(-30).map((l: unknown) => str(l, 300)).join("\n") : "";
+      const step = Math.max(1, Math.min(200, Number(body?.step) || 1));
+      const maxSteps = Math.max(step, Math.min(200, Number(body?.maxSteps) || step));
+      const user = `GOAL:\n${goal}\n\nSTEP ${step} of at most ${maxSteps}.\n\nPLAN:\n${plan || "(none yet: write one)"}\n\nPREVIOUS STEPS:\n${log || "(none)"}\n\nCONSOLE AFTER LAST RUN:\n${consoleOut || "(no errors or warnings)"}\n\nCURRENT FILES:\n\n${listFiles(body?.files) || "(empty project)"}`;
+      const model = await resolveModel(body?.model);
+      return streamJsonTask(req, model, AGENT_SYSTEM, user, 32000, "fast", "This step was too large to finish. HINA will retry with a smaller step.");
     }
 
     if (body?.task === "storyboard") {

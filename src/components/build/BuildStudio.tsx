@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Code2, Copy, Download, Eye, FileJson, Loader2, Play, Redo2, Sparkles, Undo2, X, Zap } from 'lucide-react';
+import { Bot, Check, Code2, Copy, Download, Eye, FileJson, FolderTree, Loader2, Play, Redo2, Sparkles, Undo2, X, Zap } from 'lucide-react';
+import AgentPanel from '@/components/build/AgentPanel';
 import CodeEditor from '@/components/build/CodeEditor';
 import FilesPanel from '@/components/build/FilesPanel';
-import Preview from '@/components/build/Preview';
+import Preview, { type LogLine } from '@/components/build/Preview';
 import TemplatePicker from '@/components/build/TemplatePicker';
 import { useBuild } from '@/hooks/useBuild';
-import { applyAiFiles, bundle, bytes, ENTRY, langOf, newProject, projectFromHtml } from '@/build/model';
+import { useBuildAgent, type AgentRun } from '@/hooks/useBuildAgent';
+import { applyAiFiles, bundle, bytes, ENTRY, langOf, newProject, projectFromHtml, type BuildFile } from '@/build/model';
 import { editBuild, type ProviderStatus } from '@/lib/agent';
 import { load, save } from '@/lib/storage';
 
@@ -21,10 +23,29 @@ function download(name: string, text: string, type: string) {
 }
 
 const MENU_ITEM = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-dim hover:bg-line/[0.06] hover:text-ink';
+const SETTLE_MS = 2500;
+// Measured on xKiro: these write code many times faster than the slower reasoning models.
+const FAST_CODERS = ['z-ai/glm-5.4', 'x-ai/grok-4.7', 'z-ai/glm-5-turbo', 'minimax/minimax-m3'];
 
-export default function BuildStudio({ provider, model, incoming }: { provider: ProviderStatus; model: string; incoming?: { html: string; title: string; n: number } }) {
+interface Props {
+  provider: ProviderStatus;
+  model: string;
+  incoming?: { html: string; title: string; n: number };
+  visible?: boolean;
+  onAgentChange?: (run: AgentRun | null) => void;
+}
+
+export default function BuildStudio({ provider, model, incoming, visible = true, onAgentChange }: Props) {
   const b = useBuild();
   const p = b.active;
+  const [side, setSide] = useState<'files' | 'agent'>(() => load('hina.build.side', 'files'));
+  const [buildModelPref, setBuildModelPref] = useState(() => load('hina.build.model', ''));
+  const usableIds = provider.models.filter((m) => m.usable).map((m) => m.id);
+  const buildModel = usableIds.includes(buildModelPref) ? buildModelPref : (FAST_CODERS.find((id) => usableIds.includes(id)) ?? model);
+  const pickBuildModel = (id: string) => {
+    setBuildModelPref(id);
+    save('hina.build.model', id);
+  };
   const [file, setFile] = useState(ENTRY);
   const [autorun, setAutorun] = useState(() => load('hina.build.autorun', true));
   const [doc, setDoc] = useState(() => bundle(p.files, true));
@@ -39,9 +60,49 @@ export default function BuildStudio({ provider, model, incoming }: { provider: P
   const [aiNote, setAiNote] = useState<{ ok: boolean; text: string; changed?: string[] } | null>(null);
   const filesRef = useRef(p.files);
   filesRef.current = p.files;
+  const projectRef = useRef(p.id);
+  projectRef.current = p.id;
+  const logsRef = useRef<LogLine[]>([]);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
 
   const current = p.files.find((f) => f.path === file) ?? p.files.find((f) => f.path === ENTRY) ?? p.files[0];
   const aiReady = provider.state === 'connected';
+
+  const runFiles = useCallback((files: BuildFile[]) => {
+    logsRef.current = [];
+    setDoc(bundle(files, true));
+    setRunKey((k) => k + 1);
+  }, []);
+
+  const runPreview = useCallback(
+    async (files: BuildFile[]) => {
+      runFiles(files);
+      await new Promise((r) => setTimeout(r, SETTLE_MS));
+      return logsRef.current
+        .filter((l) => l.level === 'error' || l.level === 'warn')
+        .slice(-30)
+        .map((l) => `[${l.level}] ${l.text.slice(0, 300)}`);
+    },
+    [runFiles],
+  );
+
+  const agent = useBuildAgent({
+    model: buildModel,
+    projectId: () => projectRef.current,
+    getFiles: () => filesRef.current,
+    setFiles: (files) => b.setFiles(() => files),
+    runPreview,
+  });
+  const agentRunning = agent.run?.status === 'running';
+
+  useEffect(() => {
+    onAgentChange?.(agent.run);
+  }, [agent.run, onAgentChange]);
+
+  useEffect(() => {
+    save('hina.build.side', side);
+  }, [side]);
 
   useEffect(() => {
     save('hina.build.autorun', autorun);
@@ -50,16 +111,13 @@ export default function BuildStudio({ provider, model, incoming }: { provider: P
     setFile(ENTRY);
   }, [p.id]);
 
-  const run = useCallback(() => {
-    setDoc(bundle(filesRef.current, true));
-    setRunKey((k) => k + 1);
-  }, []);
+  const run = useCallback(() => runFiles(filesRef.current), [runFiles]);
 
   useEffect(() => {
-    if (!autorun) return;
+    if (!autorun || agentRunning) return;
     const t = setTimeout(run, 650);
     return () => clearTimeout(t);
-  }, [p.files, autorun, run]);
+  }, [p.files, autorun, run, agentRunning]);
 
   useEffect(() => {
     run();
@@ -77,7 +135,7 @@ export default function BuildStudio({ provider, model, incoming }: { provider: P
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
+      if (!mod || !visibleRef.current) return;
       const k = e.key.toLowerCase();
       if (k === 's') {
         e.preventDefault();
@@ -101,7 +159,7 @@ export default function BuildStudio({ provider, model, incoming }: { provider: P
     setAsking(true);
     setAiNote(null);
     try {
-      const raw = await editBuild(ask, p.files, model);
+      const raw = await editBuild(ask, p.files, buildModel);
       const res = applyAiFiles(p.files, raw);
       b.setFiles(() => res.files);
       if (!res.changed.includes(file)) setFile(res.changed[0]);
@@ -128,7 +186,32 @@ export default function BuildStudio({ provider, model, incoming }: { provider: P
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
-      <FilesPanel b={b} file={current.path} onOpenFile={setFile} onNewProject={() => setPicker(true)} />
+      <div className="hairline flex shrink-0 flex-col border-b lg:border-b-0 lg:border-r">
+        <div className={`flex min-h-0 flex-1 flex-col ${side === 'agent' ? 'lg:w-[340px]' : 'lg:w-60'} max-h-[50vh] lg:max-h-none`}>
+          <div className="hairline flex shrink-0 gap-0.5 border-b p-1" role="tablist" aria-label="Side panel">
+            {([
+              ['files', 'Files', FolderTree],
+              ['agent', 'Agent', Bot],
+            ] as const).map(([id, label, I]) => (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={side === id}
+                onClick={() => setSide(id)}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-xs transition-colors duration-[120ms] ${side === id ? 'bg-line/[0.07] text-ink' : 'text-faint hover:text-ink'}`}
+              >
+                <I size={13} /> {label}
+                {id === 'agent' && agentRunning && <span className="h-1.5 w-1.5 animate-pulseDot rounded-full bg-accent" />}
+              </button>
+            ))}
+          </div>
+          {side === 'files' ? (
+            <FilesPanel b={b} file={current.path} onOpenFile={setFile} onNewProject={() => setPicker(true)} />
+          ) : (
+            <AgentPanel agent={agent} aiReady={aiReady} onOpenFile={setFile} models={usableIds} model={buildModel} onModel={pickBuildModel} />
+          )}
+        </div>
+      </div>
 
       <section className={`min-h-0 min-w-0 flex-1 flex-col ${view === 'preview' ? 'hidden lg:flex' : 'flex'}`} aria-label="Code">
         <div className="hairline flex flex-wrap items-center gap-2 border-b px-3 py-2">
@@ -230,9 +313,9 @@ export default function BuildStudio({ provider, model, incoming }: { provider: P
             <input
               value={ask}
               onChange={(e) => setAsk(e.target.value)}
-              disabled={!aiReady || asking}
+              disabled={!aiReady || asking || agentRunning}
               maxLength={4000}
-              placeholder={aiReady ? 'Ask HINA to change this project, e.g. "add a dark mode toggle"' : 'AI edits need a connected AI provider. Editing by hand works.'}
+              placeholder={agentRunning ? 'The agent is working on this project. Stop it to make quick edits.' : aiReady ? 'Ask HINA to change this project, e.g. "add a dark mode toggle"' : 'AI edits need a connected AI provider. Editing by hand works.'}
               className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-faint disabled:cursor-not-allowed"
               aria-label="Ask HINA to change the code"
             />
@@ -254,7 +337,7 @@ export default function BuildStudio({ provider, model, incoming }: { provider: P
       </section>
 
       <section className={`min-h-0 flex-1 lg:max-w-[48%] lg:flex-none lg:basis-[46%] ${view === 'code' ? 'hidden lg:block' : 'block'}`} aria-label="Preview">
-        <Preview doc={doc} runKey={runKey} onReload={run} />
+        <Preview doc={doc} runKey={runKey} onReload={run} onLog={(l) => logsRef.current.push(l)} />
       </section>
 
       <div className="hairline fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 rounded-full border bg-raised p-1 shadow-xl lg:hidden">

@@ -81,7 +81,7 @@ export default function FilesPanel({ b, file, onOpenFile, onNewProject }: Props)
   };
 
   return (
-    <aside className="hairline flex shrink-0 flex-col border-b lg:w-60 lg:border-b-0 lg:border-r" aria-label="Projects and files">
+    <aside className="flex min-h-0 flex-1 flex-col" aria-label="Projects and files">
       <div className="scroll-thin max-h-[36vh] overflow-y-auto p-3 lg:max-h-none lg:flex-1">
         <div className="mb-1.5 flex items-center justify-between">
           <p className="label-mono">Projects</p>

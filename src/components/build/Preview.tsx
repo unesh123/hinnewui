@@ -24,8 +24,10 @@ const LEVEL_CLS: Record<LogLine['level'], string> = {
 
 let seq = 0;
 
-export default function Preview({ doc, runKey, onReload }: { doc: string; runKey: number; onReload: () => void }) {
+export default function Preview({ doc, runKey, onReload, onLog }: { doc: string; runKey: number; onReload: () => void; onLog?: (l: LogLine) => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const logRef = useRef(onLog);
+  logRef.current = onLog;
   const [device, setDevice] = useState<(typeof DEVICES)[number]['id']>('desktop');
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [open, setOpen] = useState(true);
@@ -42,7 +44,9 @@ export default function Preview({ doc, runKey, onReload }: { doc: string; runKey
       const d = e.data as { __hina?: number; level?: string; text?: unknown };
       if (d?.__hina !== 1 || typeof d.text !== 'string') return;
       const level = (['log', 'info', 'warn', 'error', 'debug'].includes(d.level ?? '') ? d.level : 'log') as LogLine['level'];
-      setLogs((l) => [...l, { id: ++seq, level, text: d.text as string, at: Date.now() }].slice(-300).map((x) => ({ ...x, text: x.text.slice(0, 2000) })));
+      const line = { id: ++seq, level, text: d.text.slice(0, 2000), at: Date.now() };
+      logRef.current?.(line);
+      setLogs((l) => [...l, line].slice(-300));
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
