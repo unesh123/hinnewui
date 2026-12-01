@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
-import { Check, Clapperboard, Copy, Download, FileJson, Loader2, Play, Plus, Redo2, Sparkles, Trash2, Undo2, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Check, Clapperboard, Copy, Download, FileJson, Library, Loader2, Play, Plus, Redo2, Sparkles, Trash2, Undo2, X } from 'lucide-react';
 import Animatic from '@/components/cinema/Animatic';
+import ResourceLibrary, { type LibraryTab } from '@/components/cinema/library/ResourceLibrary';
 import ShotCard from '@/components/cinema/ShotCard';
 import ShotEditor from '@/components/cinema/ShotEditor';
 import { useCinema } from '@/hooks/useCinema';
+import { useCinemaLibrary } from '@/hooks/useCinemaLibrary';
+import { applyPick, type LibraryPick, type PickScope } from '@/cinema/fx/apply';
 import { applyStoryboard, ASPECTS, runtime, timecode, toMarkdown, type CinemaProject } from '@/cinema/model';
 import { draftStoryboard, type ProviderStatus } from '@/lib/agent';
 import { load, save } from '@/lib/storage';
@@ -58,6 +61,9 @@ export default function CinemaStudio({ provider, model, incoming }: { provider: 
   const [exportOpen, setExportOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
+  const [libTab, setLibTab] = useState<LibraryTab | null>(null);
+  const lib = useCinemaLibrary();
+  const closeLibrary = useCallback(() => setLibTab(null), []);
 
   const selIndex = p.shots.findIndex((s) => s.id === selId);
   const sel = selIndex >= 0 ? p.shots[selIndex] : null;
@@ -74,7 +80,7 @@ export default function CinemaStudio({ provider, model, incoming }: { provider: 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || playFrom != null) return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || playFrom != null || libTab != null) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -84,7 +90,12 @@ export default function CinemaStudio({ provider, model, incoming }: { provider: 
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [c, playFrom]);
+  }, [c, playFrom, libTab]);
+
+  const pickResource = (pick: LibraryPick, scope: PickScope) => {
+    const targetId = scope === 'shot' ? sel?.id : undefined;
+    c.updateProject((x) => ({ ...x, shots: x.shots.map((s) => (targetId && s.id !== targetId ? s : { ...s, fx: applyPick(s, pick) })) }));
+  };
 
   const runDraft = async () => {
     if (!brief.trim()) return;
@@ -191,6 +202,10 @@ export default function CinemaStudio({ provider, model, incoming }: { provider: 
               </button>
               <button className="btn-ghost !p-1.5" onClick={c.redo} disabled={!c.canRedo} aria-label="Redo" title="Redo (⌘⇧Z)">
                 <Redo2 size={14} />
+              </button>
+              <button className="btn-ghost text-xs" onClick={() => setLibTab('transitions')} title="Transitions, titles, grades, effects and backdrops">
+                <Library size={14} />
+                <span className="hidden sm:inline">Library</span>
               </button>
               <div className="relative">
                 <button className="btn-ghost text-xs" onClick={() => setExportOpen((v) => !v)} aria-expanded={exportOpen}>
@@ -317,11 +332,14 @@ export default function CinemaStudio({ provider, model, incoming }: { provider: 
                 setSelId(null);
               }}
               onClose={() => setSelId(null)}
+              onBrowse={setLibTab}
+              onSavePreset={lib.savePreset}
             />
           </div>
         </div>
       )}
 
+      {libTab && <ResourceLibrary initialTab={libTab} shot={sel} shotIndex={selIndex} shotCount={p.shots.length} lib={lib} onPick={pickResource} onClose={closeLibrary} />}
       {playFrom != null && p.shots.length > 0 && <Animatic project={p} start={playFrom} onClose={() => setPlayFrom(null)} />}
     </div>
   );

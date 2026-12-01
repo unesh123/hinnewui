@@ -1,7 +1,11 @@
 import { useState } from 'react';
-import { Copy, Trash2, X } from 'lucide-react';
-import FrameGuide from '@/components/cinema/FrameGuide';
-import { ANGLES, FRAMING_LABEL, FRAMINGS, fov, LENSES, MOVES, shotPrompt, TRANSITIONS, type CinemaProject, type Shot } from '@/cinema/model';
+import { Copy, Play, Trash2, X } from 'lucide-react';
+import ShotFxPanel from '@/components/cinema/ShotFxPanel';
+import ShotLayer from '@/components/cinema/ShotLayer';
+import { useLoop } from '@/components/cinema/library/cards';
+import type { LibraryTab } from '@/components/cinema/library/ResourceLibrary';
+import { ANGLES, FRAMING_LABEL, FRAMINGS, fov, LENSES, MOVES, shotPrompt, type CinemaProject, type Shot } from '@/cinema/model';
+import type { PresetKind } from '@/hooks/useCinemaLibrary';
 
 interface Props {
   project: CinemaProject;
@@ -11,6 +15,8 @@ interface Props {
   onDuplicate: () => void;
   onDelete: () => void;
   onClose: () => void;
+  onBrowse: (tab: LibraryTab) => void;
+  onSavePreset: (kind: PresetKind, name: string, data: unknown) => Promise<boolean>;
 }
 
 function Chips<T extends string | number>({ options, value, onPick, label, format }: { options: readonly T[]; value: T; onPick: (v: T) => void; label: string; format?: (v: T) => string }) {
@@ -34,9 +40,11 @@ function Chips<T extends string | number>({ options, value, onPick, label, forma
   );
 }
 
-export default function ShotEditor({ project, shot, index, onChange, onDuplicate, onDelete, onClose }: Props) {
+export default function ShotEditor({ project, shot, index, onChange, onDuplicate, onDelete, onClose, onBrowse, onSavePreset }: Props) {
   const [confirm, setConfirm] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [hover, setHover] = useState(false);
+  const progress = useLoop(hover, shot.duration, 0.5);
 
   const copyPrompt = async () => {
     try {
@@ -77,8 +85,13 @@ export default function ShotEditor({ project, shot, index, onChange, onDuplicate
       </div>
 
       <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
-        <div className="overflow-hidden rounded-lg">
-          <FrameGuide shot={shot} aspect={project.aspect} />
+        <div className="relative overflow-hidden rounded-lg" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+          <ShotLayer shot={shot} aspect={project.aspect} progress={progress} guides={!hover} titleK={hover ? undefined : 1} />
+          {!hover && (
+            <span className="pointer-events-none absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[9px] text-white/80">
+              <Play size={8} /> Hover to preview
+            </span>
+          )}
         </div>
 
         <label className="block text-xs text-dim">
@@ -115,7 +128,7 @@ export default function ShotEditor({ project, shot, index, onChange, onDuplicate
           Sound
           <input value={shot.audio} maxLength={200} onChange={(e) => onChange({ audio: e.target.value }, 'audio')} placeholder="e.g. distant traffic, low synth drone" className="field mt-1 !font-sans !text-[13px]" />
         </label>
-        <Chips label="Transition out" options={TRANSITIONS} value={shot.transition} onPick={(transition) => onChange({ transition })} />
+        <ShotFxPanel shot={shot} onChange={onChange} onBrowse={onBrowse} onSavePreset={onSavePreset} />
 
         <section className="hairline rounded-lg border p-3">
           <p className="label-mono mb-1.5">Video generation</p>

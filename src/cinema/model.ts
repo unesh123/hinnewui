@@ -1,4 +1,7 @@
 import { uid } from '@/lib/types';
+import { getTransition } from '@/cinema/fx/transitions';
+import type { TitleCard } from '@/cinema/fx/titles';
+import type { EffectInstance } from '@/cinema/fx/looks';
 
 export const FRAMINGS = ['EWS', 'WS', 'MS', 'MCU', 'CU', 'ECU', 'OTS', 'POV', 'INSERT'] as const;
 export const MOVES = ['Static', 'Push in', 'Pull out', 'Pan left', 'Pan right', 'Tilt up', 'Tilt down', 'Dolly left', 'Dolly right', 'Crane up', 'Handheld', 'Orbit'] as const;
@@ -24,6 +27,16 @@ export const FRAMING_LABEL: Record<Framing, string> = {
   INSERT: 'Insert',
 };
 
+export interface ShotFx {
+  transition?: string;
+  transitionDur?: number;
+  title?: TitleCard;
+  look?: string;
+  lookAmount?: number;
+  effects?: EffectInstance[];
+  plate?: string;
+}
+
 export interface Shot {
   id: string;
   title: string;
@@ -36,6 +49,7 @@ export interface Shot {
   lighting: string;
   audio: string;
   transition: Transition;
+  fx?: ShotFx;
 }
 
 export interface CinemaProject {
@@ -141,10 +155,12 @@ export function shotPrompt(s: Shot, p: CinemaProject): string {
     .join(' ');
 }
 
+export const transitionLabel = (s: Shot) => getTransition(s.fx?.transition)?.name ?? s.transition;
+
 export function toMarkdown(p: CinemaProject): string {
   const esc = (v: string) => v.replace(/\|/g, '/').replace(/\n/g, ' ');
   const rows = p.shots.map(
-    (s, i) => `| ${i + 1} | ${esc(s.title)} | ${s.framing} · ${s.angle} | ${s.lens}mm | ${s.move} | ${s.duration}s | ${esc(s.action)} | ${esc(s.lighting)} | ${esc(s.audio)} | ${s.transition} |`,
+    (s, i) => `| ${i + 1} | ${esc(s.title)} | ${s.framing} · ${s.angle} | ${s.lens}mm | ${s.move} | ${s.duration}s | ${esc(s.action)} | ${esc(s.lighting)} | ${esc(s.audio)} | ${transitionLabel(s)} |`,
   );
   const head = [`# ${p.title}`, ...(p.logline ? [`_${p.logline}_`] : []), `Aspect ${p.aspect} · ${p.shots.length} shots · ${timecode(runtime(p))}`, ...(p.look ? [`Look: ${p.look}`] : [])];
   return [
